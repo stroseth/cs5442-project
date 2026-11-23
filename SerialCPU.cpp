@@ -44,12 +44,13 @@ std::vector<JoinedRow> nestedLoopJoinSerial(const std::vector<Customer>& outer_c
         }
     }
 
-    return results;
+    return results; // return results
 
 }
 
 std::vector<JoinedRow> mergeJoinSerial(std::vector<Customer> customers, std::vector<Order> orders){
 
+    // We sort on ID on both the customer and orders vectors
     std::sort(customers.begin(), customers.end(), [](const Customer& a, const Customer& b){ 
         return a.id < b.id;
     });
@@ -59,30 +60,34 @@ std::vector<JoinedRow> mergeJoinSerial(std::vector<Customer> customers, std::vec
         return a.customer_id < b.customer_id;
     });
 
+    // make a results vector of the joined row struct and two variables for keeping track of what row we are checking
     std::vector<JoinedRow> results;
     std::size_t i = 0;
     std::size_t j = 0;
 
     while (i < customers.size() && j < orders.size()){
-        if (customers[i].id < orders[j].customer_id){
+        if (customers[i].id < orders[j].customer_id){ // if they don't match increment i should be ordered so less then
             ++i;
         }
-        else if(customers[i].id > orders[j].customer_id){
+        else if(customers[i].id > orders[j].customer_id){ // if they don't match incrment j should be ordered so greater then
             ++j;
         }
-        else{
-            const int key = customers[i].id;
+        else{ // otherwise they match
+            const int key = customers[i].id; // get the ID key they match on 
 
-            std::size_t i_end = i;
+            // loop through customers to get to the next entry that doesn't match so we have all fields for pushing to results
+            std::size_t i_end = i; 
             while (i_end < customers.size() && customers[i_end].id == key){
                 ++i_end;
             }
 
+            // loop through orders to get to the next entry that doesn't match so we can have all the fields for pushing to results
             std::size_t j_end = j;
             while (j_end < orders.size() && orders[j_end].customer_id == key){
                 ++j_end;
             }
 
+            // loop through both tables to pull the ID, name, orderID, and Amount for the results vector
             for(std::size_t ci = i; ci < i_end; ++ci){
                 for (std::size_t oj = j; oj < j_end; ++oj){
                     results.push_back({
@@ -94,18 +99,19 @@ std::vector<JoinedRow> mergeJoinSerial(std::vector<Customer> customers, std::vec
                 }
             }
 
-            i = i_end;
-            j = j_end;
+            i = i_end; // set I to I_end to continue going through the vector
+            j = j_end; // set j to j_end to continue going through the vector
         }
     }
 
-    return results;
+    return results; // return results
 }
 
 
 // Main function
 int main(int argc, char *argv[]){
 
+    // customers struct vector that is like a customers table
     std::vector<Customer> customers = {
 
         {1, "Alice"},
@@ -113,6 +119,7 @@ int main(int argc, char *argv[]){
         {3, "Charlie"}
     };
 
+    // order struct vector that is like an orders table
     std::vector<Order> orders = {
         {101, 1, 49.99},
         {102, 2, 19.50},
@@ -120,14 +127,16 @@ int main(int argc, char *argv[]){
         {104, 4, 75.00}
     };
 
+    // call the joins here
     //auto joined = nestedLoopJoinSerial(customers, orders);
     auto joined = mergeJoinSerial(std::move(customers), std::move(orders));
 
+    // print results of joined vector
     for (const auto& row : joined) {
         std::cout << "Customer: " << row.customer_name << " (ID " << row.customer_id << ")" << " | Order # " << row.order_id << " | $" << row.amount << std::endl;
     }
 
-    return 0;
+    return 0; // return 0
 
 
 
