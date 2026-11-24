@@ -4,6 +4,5 @@
 #include <string>
 #include <vector>
 
-
 std::vector<Customer> getCustomerData();
 std::vector<Order> getOrderData();

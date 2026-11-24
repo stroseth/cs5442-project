@@ -4,21 +4,22 @@
 #include <string>
 #include <vector>
 #include <fstream>
+#include <sstream>
 
 namespace {
-    std::vector<vector<string>> readCSV(std::string filename){
-        fstream file;
-        file.open(filename, ios::in);
+    std::vector<std::vector<string>> readCSV(std::string filename){
+        std::fstream file;
+        file.open(filename, std::ios::in);
 
-        vector<string> table, row;
+        std::vector<std::vector<string>> table;
+        std::vector<string> row;
         std::string line, word, temp;
 
-        while (file >> temp)
+        while (std::getline(file, line))
         {
             row.clear();
-            getline(file, line);
-            stringstream s(line);
-            while (getline(s, word, ','))
+            std::stringstream s(line);
+            while (std::getline(s, word, ','))
             {
                 row.push_back(word);
             }
@@ -30,8 +31,8 @@ namespace {
 }
 
 std::vector<Customer> getCustomerData(){
-    std::vector<vector<string>> table;
-    std::vector<string> row;
+    std::vector<std::vector<std::string>> table;
+    std::vector<std::string> row;
     std::vector<Customer> data;
     Customer temp;
 
@@ -48,8 +49,8 @@ std::vector<Customer> getCustomerData(){
 }; 
 
 std::vector<Order> getOrderData(){
-    std::vector<vector<string>> table;
-    std::vector<string> row;
+    std::vector<std::vector<std::string>> table;
+    std::vector<std::string> row;
     std::vector<Order> data;
     Order temp;
 
