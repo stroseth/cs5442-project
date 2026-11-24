@@ -7,13 +7,14 @@
 #include <sstream>
 
 namespace {
-    std::vector<std::vector<string>> readCSV(std::string filename){
-        std::fstream file;
+    // readCSV - Takes CSV filename argument and returns a table of lines (as strings)
+    std::vector<std::vector<std::string>> readCSV(std::string filename){
+        std::ifstream file;
         file.open(filename, std::ios::in);
 
-        std::vector<std::vector<string>> table;
-        std::vector<string> row;
-        std::string line, word, temp;
+        std::vector<std::vector<std::string>> table;
+        std::vector<std::string> row;
+        std::string line, word;
 
         while (std::getline(file, line))
         {
@@ -26,17 +27,17 @@ namespace {
             table.push_back(row);
         }
         file.close();
+
         return table;
-    };
+    }
 }
 
+// getCustomerData - Parses "CustomerData.csv" and returns a vector of Customer structs
 std::vector<Customer> getCustomerData(){
-    std::vector<std::vector<std::string>> table;
+    std::vector<std::vector<std::string>> table = readCSV("CustomerData.csv");
     std::vector<std::string> row;
     std::vector<Customer> data;
     Customer temp;
-
-    table = readCSV("CustomerData.csv");
 
     for (int i = 1; i < table.size(); i++){ //skips first line (label)
         row.clear();
@@ -48,13 +49,12 @@ std::vector<Customer> getCustomerData(){
     return data;
 }; 
 
+// getOrderData - Parses "OrderData.csv" and returns a vector of Order structs
 std::vector<Order> getOrderData(){
-    std::vector<std::vector<std::string>> table;
+    std::vector<std::vector<std::string>> table = readCSV("OrderData.csv");
     std::vector<std::string> row;
     std::vector<Order> data;
     Order temp;
-
-    table = readCSV("OrderData.csv");
 
     for (int i = 1; i < table.size(); i++){ //skips first line (label)
         row.clear();
