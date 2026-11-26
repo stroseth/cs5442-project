@@ -167,13 +167,19 @@ int main(int argc, char *argv[]){
     };
 
     // call the joins here
+    double Start_time = omp_get_wtime();
     //auto joined = nestedLoopJoinParallel(customers, orders, numberThreads);
     auto joined = mergeJoinParallel(std::move(customers), std::move(orders), numberThreads);
+    double End_time = omp_get_wtime();
+
+    double total_time = (End_time - Start_time) * 1000;
 
     // print results of joined vector
     for (const auto& row : joined) {
         std::cout << "Customer: " << row.customer_name << " (ID " << row.customer_id << ")" << " | Order # " << row.order_id << " | $" << row.amount << std::endl;
     }
+
+    std::cout << "Time to complete the Parallel program was: " << total_time << " Milliseconds with this many threads running: " << numberThreads << std::endl;
 
     return 0; // return 0
 

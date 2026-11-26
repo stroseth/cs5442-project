@@ -2,6 +2,7 @@
 #include <vector> // vector for vectors
 #include <string> // string handling
 #include <algorithm> // for sorting for merge join
+#include <chrono> // chrono for timing
 
 // struct of customer with ID and Name
 struct Customer{
@@ -128,13 +129,21 @@ int main(int argc, char *argv[]){
     };
 
     // call the joins here
+
+    auto Start_time = std::chrono::steady_clock::now();
     //auto joined = nestedLoopJoinSerial(customers, orders);
     auto joined = mergeJoinSerial(std::move(customers), std::move(orders));
+    auto End_time = std::chrono::steady_clock::now();
+
+    auto run_Time = std::chrono::duration_cast<std::chrono::microseconds>(End_time - Start_time);
+
 
     // print results of joined vector
     for (const auto& row : joined) {
         std::cout << "Customer: " << row.customer_name << " (ID " << row.customer_id << ")" << " | Order # " << row.order_id << " | $" << row.amount << std::endl;
     }
+
+    std::cout << "Time of Serial program was: " << run_Time.count() << " Microseconds" << std::endl;
 
     return 0; // return 0
 
