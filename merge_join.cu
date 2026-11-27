@@ -5,6 +5,12 @@
 #include <random>
 #include <string>
 #include <algorithm>
+#include "FileParser.h"
+#include "DataStructs.h"
+#include <string>
+#include <vector>
+#include <fstream>
+#include <sstream>
 
 __device__ int merge_path(int* table1, int N, int* table2, int M, int d) {
     int lo = max(0, d - N), hi = min(d, M);
@@ -35,10 +41,10 @@ __global__ void merge_join(int* table1, int N, int* table2, int M, int* out, int
         }
     }
 }
-__global__ void merge_join(int* table1, int N, int* table2, int M, int* out, int items, int tab1size, int tab2size) {
+__global__ void merge_join_shared(int* table1, int N, int* table2, int M, int* out, int items, int tab1size, int tab2size) {
 
-    __shared__ int s_tab1[tab1size];
-    __shared__ int s_tab2[tab2size];
+    extern __shared__ int s_tab1[];
+    extern __shared__ int s_tab2[];
     for(int i = 0; i < tab1size; i++){s_tab1[i] = table1[i];}
     for(int i = 0; i < tab2size; i++){s_tab2[i] = table2[i];}
 
@@ -61,31 +67,71 @@ __global__ void merge_join(int* table1, int N, int* table2, int M, int* out, int
     }
 }
 
+namespace {
+    // readCSV - Takes CSV filename argument and returns a table of lines (as strings)
+    std::vector<std::vector<std::string>> readCSV(std::string filename){
+        std::ifstream file;
+        file.open(filename, std::ios::in);
+
+        std::vector<std::vector<std::string>> table;
+        std::vector<std::string> row;
+        std::string line, word;
+
+        while (std::getline(file, line))
+        {
+            row.clear();
+            std::stringstream s(line);
+            while (std::getline(s, word, ','))
+            {
+                row.push_back(word);
+            }
+            table.push_back(row);
+        }
+        file.close();
+
+        return table;
+    }
+}
+
+// getCustomerData - Parses "CustomerData.csv" and returns a vector of Customer structs
+std::vector<Customer> getCustomerData(){
+    std::vector<std::vector<std::string>> table = readCSV("CustomerData.csv");
+    std::vector<std::string> row;
+    std::vector<Customer> data;
+    Customer temp;
+
+    for (int i = 1; i < table.size(); i++){ //skips first line (label)
+        row.clear();
+        row = table[i];
+        temp.id = std::stoi(row[0]);
+        temp.name = row[1];
+        data.push_back(temp);
+    }
+    return data;
+}; 
+
+// getOrderData - Parses "OrderData.csv" and returns a vector of Order structs
+std::vector<Order> getOrderData(){
+    std::vector<std::vector<std::string>> table = readCSV("OrderData.csv");
+    std::vector<std::string> row;
+    std::vector<Order> data;
+    Order temp;
+
+    for (int i = 1; i < table.size(); i++){ //skips first line (label)
+        row.clear();
+        row = table[i];
+        temp.order_id = std::stoi(row[0]);
+        temp.customer_id = std::stoi(row[1]);
+        temp.amount = std::stod(row[2]);
+        data.push_back(temp);
+    }
+    return data;
+};
+
 int main(int argc, char* argv[]){
 
-    struct Customer{
-        int id;
-        std::string name;
-    };
-
-    struct Order {
-        int order_id;
-        int customer_id;
-        double amount;
-    };
-
-    std::vector<Customer> customers = {
-        {1, "Alice"},
-        {2, "Bob"},
-        {3, "Charlie"}
-    };
-
-    std::vector<Order> orders = {
-        {101, 1, 49.99},
-        {103, 1, 120.00},
-        {102, 2, 19.50},
-        {104, 4, 75.00}
-    };
+    std::vector<Customer> customers = getCustomerData();
+    std::vector<Order> orders = getOrderData();
 
     std::sort(customers.begin(), customers.end(), [](const Customer& a, const Customer& b){ 
         return a.id < b.id;
@@ -128,7 +174,10 @@ int main(int argc, char* argv[]){
     int threads = 1024;
     int blocks = (threads + N - 1)/threads;
 
-    merge_join<<<blocks, threads>>>(tab1, N, tab2, M, output, 4);
+    //merge_join<<<blocks, threads>>>(tab1, N, tab2, M, output, 4);
+    //cudaDeviceSynchronize();
+
+    merge_join_shared<<<blocks, threads, max(table1_ids.size(), table2_ids.size())>>>(tab1, N, tab2, M, output, 4, table1_ids.size(), table2_ids.size());
     cudaDeviceSynchronize();
 
     cudaMemcpy(outindex.data(), output, size, cudaMemcpyDeviceToHost);

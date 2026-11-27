@@ -1,6 +1,5 @@
 #include "FileParser.h"
 #include "DataStructs.h"
-
 #include <string>
 #include <vector>
 #include <fstream>
