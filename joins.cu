@@ -12,6 +12,34 @@
 #include <fstream>
 #include <sstream>
 
+//Change based on how many rows there are
+#define rows 100
+
+__global__ void nested_join(int* table1, int* table2, int* output, int customers, int orders){
+    int tid = blockDim.x * blockIdx.x + threadIdx.x;
+    if(tid < customers){
+    for(int i = 0; i < orders; i++){
+        if(table1[tid] == table2[i]){
+            output[i] = tid;
+        }
+    }
+  }
+}
+
+__global__ void nested_join_shared(int* table1, int* table2, int* output, int customers, int orders){
+    int tid = blockDim.x * blockIdx.x + threadIdx.x;
+    __shared__  int tab2shared[rows];
+    for(int i = 0; i < orders; i++){tab2shared[i] = table2[i];}
+    __syncthreads();
+    if(tid < customers){
+    for(int i = 0; i < orders; i++){
+        if(table1[tid] == tab2shared[i]){
+            output[i] = tid;
+        }
+    }
+  }
+}
+
 __device__ int merge_path(int* table1, int N, int* table2, int M, int d) {
     int lo = max(0, d - N), hi = min(d, M);
     while (lo < hi) {
@@ -42,11 +70,11 @@ __global__ void merge_join(int* table1, int N, int* table2, int M, int* out, int
     }
 }
 __global__ void merge_join_shared(int* table1, int N, int* table2, int M, int* out, int items, int tab1size, int tab2size) {
-
-    extern __shared__ int s_tab1[];
-    extern __shared__ int s_tab2[];
+    __shared__ int s_tab1[rows];
+    __shared__ int s_tab2[rows];
     for(int i = 0; i < tab1size; i++){s_tab1[i] = table1[i];}
     for(int i = 0; i < tab2size; i++){s_tab2[i] = table2[i];}
+    __syncthreads();
 
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     int total = N + M;
@@ -128,6 +156,66 @@ std::vector<Order> getOrderData(){
     return data;
 };
 
+std::vector<JoinedRow> mergeJoinSerial(std::vector<Customer> customers, std::vector<Order> orders){
+
+    // We sort on ID on both the customer and orders vectors
+    std::sort(customers.begin(), customers.end(), [](const Customer& a, const Customer& b){ 
+        return a.id < b.id;
+    });
+
+    std::sort(orders.begin(), orders.end(), [](const Order& a, const Order& b)
+    {
+        return a.customer_id < b.customer_id;
+    });
+
+    // make a results vector of the joined row struct and two variables for keeping track of what row we are checking
+    std::vector<JoinedRow> results;
+    std::size_t i = 0;
+    std::size_t j = 0;
+
+    while (i < customers.size() && j < orders.size()){
+        if (customers[i].id < orders[j].customer_id){ // if they don't match increment i should be ordered so less then
+            ++i;
+        }
+        else if(customers[i].id > orders[j].customer_id){ // if they don't match incrment j should be ordered so greater then
+            ++j;
+        }
+        else{ // otherwise they match
+            const int key = customers[i].id; // get the ID key they match on 
+
+            // loop through customers to get to the next entry that doesn't match so we have all fields for pushing to results
+            std::size_t i_end = i; 
+            while (i_end < customers.size() && customers[i_end].id == key){
+                ++i_end;
+            }
+
+            // loop through orders to get to the next entry that doesn't match so we can have all the fields for pushing to results
+            std::size_t j_end = j;
+            while (j_end < orders.size() && orders[j_end].customer_id == key){
+                ++j_end;
+            }
+
+            // loop through both tables to pull the ID, name, orderID, and Amount for the results vector
+            for(std::size_t ci = i; ci < i_end; ++ci){
+                for (std::size_t oj = j; oj < j_end; ++oj){
+                    results.push_back({
+                        customers[ci].id,
+                        customers[ci].name,
+                        orders[oj].order_id,
+                        orders[oj].amount
+                    });
+                }
+            }
+
+            i = i_end; // set I to I_end to continue going through the vector
+            j = j_end; // set j to j_end to continue going through the vector
+        }
+    }
+
+    return results; // return results
+}
+
+
 int main(int argc, char* argv[]){
 
     std::vector<Customer> customers = getCustomerData();
@@ -168,6 +256,12 @@ int main(int argc, char* argv[]){
     cudaMalloc(&tab2, size);
     cudaMalloc(&output, size);
 
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cudaEventRecord(start);
+
     cudaMemcpy(tab1, table1_ids.data(), size, cudaMemcpyHostToDevice);
     cudaMemcpy(tab2, table2_ids.data(), size, cudaMemcpyHostToDevice);
 
@@ -177,10 +271,24 @@ int main(int argc, char* argv[]){
     //merge_join<<<blocks, threads>>>(tab1, N, tab2, M, output, 4);
     //cudaDeviceSynchronize();
 
-    merge_join_shared<<<blocks, threads, max(table1_ids.size(), table2_ids.size())>>>(tab1, N, tab2, M, output, 4, table1_ids.size(), table2_ids.size());
+    merge_join_shared<<<blocks, threads>>>(tab1, N, tab2, M, output, 4, table1_ids.size(), table2_ids.size());
     cudaDeviceSynchronize();
 
+    //nested_join<<<blocks, threads>>>(tab1, tab2, output, N, M);
+    //cudaDeviceSynchronize();
+
+    //nested_join_shared<<<blocks, threads>>>(tab1, tab2, output, N, M);
+    //cudaDeviceSynchronize();    
+
     cudaMemcpy(outindex.data(), output, size, cudaMemcpyDeviceToHost);
+
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+
+    float time = 0;
+    cudaEventElapsedTime(&time, start, stop);
+
+    printf("Execution Time(ms): %.2f\n", time);
 
     for(int i = 0; i < outindex.size(); i++){
         if(outindex[i] > -1){
@@ -191,6 +299,23 @@ int main(int argc, char* argv[]){
             printf("\n");
         }
     }
+
+    std::vector<Customer> customers2 = customers;
+    std::vector<Order> orders2 = orders;
+
+    auto joined = mergeJoinSerial(std::move(customers2), std::move(orders2));
+    int correct = 0;
+
+    for(int i = 0; i < outindex.size(); i++){
+        if(outindex[i] > -1){
+        if(customers[outindex[i]].id != joined[i].customer_id){
+            correct = 1;
+        }
+    }
+}
+
+    if(correct == 0){printf("It was correct!\n");}
+    else{printf("It was incorrect\n");}
 
     cudaFree(tab1);
     cudaFree(tab2);
