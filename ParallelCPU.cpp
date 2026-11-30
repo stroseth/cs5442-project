@@ -3,7 +3,75 @@
 #include <string> // string handling
 #include <algorithm> // for sorting for merge join
 #include <omp.h> // omp for parallel CPU running
+#include <fstream> // for data parsing stuff
+#include <sstream> //for data parsing
+#include "FileParser.h" // file parser file
+#include "DataStructs.h" // data structs being used
 
+#define rows 100 // number of rows defined
+
+namespace {
+    // readCSV - Takes CSV filename argument and returns a table of lines (as strings)
+    std::vector<std::vector<std::string>> readCSV(std::string filename){
+        std::ifstream file;
+        file.open(filename, std::ios::in);
+
+        std::vector<std::vector<std::string>> table;
+        std::vector<std::string> row;
+        std::string line, word;
+
+        while (std::getline(file, line))
+        {
+            row.clear();
+            std::stringstream s(line);
+            while (std::getline(s, word, ','))
+            {
+                row.push_back(word);
+            }
+            table.push_back(row);
+        }
+        file.close();
+
+        return table;
+    }
+}
+
+// getCustomerData - Parses "CustomerData.csv" and returns a vector of Customer structs
+std::vector<Customer> getCustomerData(){
+    std::vector<std::vector<std::string>> table = readCSV("CustomerData.csv");
+    std::vector<std::string> row;
+    std::vector<Customer> data;
+    Customer temp;
+
+    for (int i = 1; i < table.size(); i++){ //skips first line (label)
+        row.clear();
+        row = table[i];
+        temp.id = std::stoi(row[0]);
+        temp.name = row[1];
+        data.push_back(temp);
+    }
+    return data;
+}; 
+
+// getOrderData - Parses "OrderData.csv" and returns a vector of Order structs
+std::vector<Order> getOrderData(){
+    std::vector<std::vector<std::string>> table = readCSV("OrderData.csv");
+    std::vector<std::string> row;
+    std::vector<Order> data;
+    Order temp;
+
+    for (int i = 1; i < table.size(); i++){ //skips first line (label)
+        row.clear();
+        row = table[i];
+        temp.order_id = std::stoi(row[0]);
+        temp.customer_id = std::stoi(row[1]);
+        temp.amount = std::stod(row[2]);
+        data.push_back(temp);
+    }
+    return data;
+};
+
+/*
 // struct of customer with ID and Name
 struct Customer{
     int id;
@@ -25,6 +93,7 @@ struct JoinedRow {
     int order_id;
     double amount;
 };
+*/
 
 std::vector<JoinedRow> nestedLoopJoinParallel(const std::vector<Customer>& outer_customers, const std::vector<Order>& inner_orders, int numberThreads){
     // loop through both customer and order and if we find a match of id in 
@@ -150,6 +219,10 @@ int main(int argc, char *argv[]){
         numberThreads = 4; // default threads
     }
 
+    std::vector<Customer> customers = getCustomerData();
+    std::vector<Order> orders = getOrderData();
+
+    /*
     // customers struct vector that is like a customers table
     std::vector<Customer> customers = {
 
@@ -165,6 +238,8 @@ int main(int argc, char *argv[]){
         {103, 1, 120.00},
         {104, 4, 75.00}
     };
+
+    */
 
     // call the joins here
     double Start_time = omp_get_wtime();
