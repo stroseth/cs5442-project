@@ -8,7 +8,7 @@
 #include "FileParser.h" // file parser file
 #include "DataStructs.h" // data structs being used
 
-#define rows 100
+#define rows 10000
 
 namespace {
     // readCSV - Takes CSV filename argument and returns a table of lines (as strings)

@@ -8,7 +8,7 @@
 #include "FileParser.h" // file parser file
 #include "DataStructs.h" // data structs being used
 
-#define rows 100 // number of rows defined
+#define rows 10000 // number of rows defined
 
 namespace {
     // readCSV - Takes CSV filename argument and returns a table of lines (as strings)
@@ -108,7 +108,7 @@ std::vector<JoinedRow> nestedLoopJoinParallel(const std::vector<Customer>& outer
 
         std::vector<JoinedRow> local_results; // have to have a local incase some cores/threads are faster then others for race conditions
 
-        #pragma omp for // omp on these for loops
+        #pragma omp for schedule(dynamic)// omp on these for loops
         for (std::size_t i = 0; i < outer_customers.size(); ++i){ //loop through from i through outer customers 
             const auto& customer = outer_customers[i]; // set customer to equal outer customers at i
             for (const auto& order : inner_orders){ // loop through from order through inner orders
@@ -150,58 +150,59 @@ std::vector<JoinedRow> mergeJoinParallel(std::vector<Customer> customers, std::v
     std::size_t i = 0;
     std::size_t j = 0;
 
-    while (i < customers.size() && j < orders.size()){
-        if (customers[i].id < orders[j].customer_id){ // if they don't match increment i should be ordered so less then
-            ++i;
-        }
-        else if(customers[i].id > orders[j].customer_id){ // if they don't match incrment j should be ordered so greater then
-            ++j;
-        }
-        else{ // otherwise they match
-            const int key = customers[i].id; // get the ID key they match on 
-
-            // loop through customers to get to the next entry that doesn't match so we have all fields for pushing to results
-            std::size_t i_end = i; 
-            while (i_end < customers.size() && customers[i_end].id == key){
-                ++i_end;
+    #pragma omp parallel
+    { // parallel part
+        while (i < customers.size() && j < orders.size()){
+            if (customers[i].id < orders[j].customer_id){ // if they don't match increment i should be ordered so less then
+                ++i;
             }
-
-            // loop through orders to get to the next entry that doesn't match so we can have all the fields for pushing to results
-            std::size_t j_end = j;
-            while (j_end < orders.size() && orders[j_end].customer_id == key){
-                ++j_end;
+            else if(customers[i].id > orders[j].customer_id){ // if they don't match incrment j should be ordered so greater then
+                ++j;
             }
+            else{ // otherwise they match
+                const int key = customers[i].id; // get the ID key they match on 
 
-            const std::size_t left_count = i_end - i; // left count for parallel for loop tracking
+                // loop through customers to get to the next entry that doesn't match so we have all fields for pushing to results
+                std::size_t i_end = i; 
+                while (i_end < customers.size() && customers[i_end].id == key){
+                    ++i_end;
+                }
 
-            #pragma omp parallel
-            { // parallel part
+                // loop through orders to get to the next entry that doesn't match so we can have all the fields for pushing to results
+                std::size_t j_end = j;
+                while (j_end < orders.size() && orders[j_end].customer_id == key){
+                    ++j_end;
+                }
 
-                std::vector<JoinedRow> local_results; // local results for race condition protection
+                const std::size_t left_count = i_end - i; // left count for parallel for loop tracking
 
-                #pragma omp for // parallel on the for loops
-                // loop through both tables to pull the ID, name, orderID, and Amount for the results vector
-                for(std::size_t offset = 0; offset < left_count; ++offset){
-                    const auto& cust = customers[i + offset];
-                    for (std::size_t oj = j; oj < j_end; ++oj){
-                        local_results.push_back({
-                            cust.id,
-                            cust.name,
-                            orders[oj].order_id,
-                            orders[oj].amount
-                        });
-                    }// inner for
-                } // outer for
 
-                #pragma omp  // only one thread adds results for race condition protection
-                results.insert(results.end(), local_results.begin(), local_results.end());
-            } // end of parallel
 
-            i = i_end; // increment to the next entry
-            j = j_end; // increment to the next entry
-        
-        } // else
-    } // end of while
+                    std::vector<JoinedRow> local_results; // local results for race condition protection
+
+                    #pragma omp for // parallel on the for loops
+                    // loop through both tables to pull the ID, name, orderID, and Amount for the results vector
+                    for(std::size_t offset = 0; offset < left_count; ++offset){
+                        const auto& cust = customers[i + offset];
+                        for (std::size_t oj = j; oj < j_end; ++oj){
+                            local_results.push_back({
+                                cust.id,
+                                cust.name,
+                                orders[oj].order_id,
+                                orders[oj].amount
+                            });
+                        }// inner for
+                    } // outer for
+
+                    #pragma omp critical // only one thread adds results for race condition protection
+                    results.insert(results.end(), local_results.begin(), local_results.end());
+
+                i = i_end; // increment to the next entry
+                j = j_end; // increment to the next entry
+            
+            } // else
+        } // end of while
+    } // end of parallel
 
     return results; // return results
 } // end of function
@@ -243,8 +244,8 @@ int main(int argc, char *argv[]){
 
     // call the joins here
     double Start_time = omp_get_wtime();
-    //auto joined = nestedLoopJoinParallel(customers, orders, numberThreads);
-    auto joined = mergeJoinParallel(std::move(customers), std::move(orders), numberThreads);
+    auto joined = nestedLoopJoinParallel(customers, orders, numberThreads);
+    //auto joined = mergeJoinParallel(std::move(customers), std::move(orders), numberThreads);
     double End_time = omp_get_wtime();
 
     double total_time = (End_time - Start_time) * 1000;
