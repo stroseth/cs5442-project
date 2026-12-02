@@ -12,29 +12,28 @@
 #include <fstream>
 #include <sstream>
 
-//Change based on how many rows there are
-#define rows 100
-
 __global__ void nested_join(int* table1, int* table2, int* output, int customers, int orders){
     int tid = blockDim.x * blockIdx.x + threadIdx.x;
+    int value = table1[tid];
     if(tid < customers){
     for(int i = 0; i < orders; i++){
-        if(table1[tid] == table2[i]){
+        if(value == table2[i]){
             output[i] = tid;
         }
     }
   }
 }
 
-__global__ void nested_join_shared(int* table1, int* table2, int* output, int customers, int orders){
+__global__ void nested_join_shared(int* table1, int* table2, int* output, int begin, int size){
     int tid = blockDim.x * blockIdx.x + threadIdx.x;
-    __shared__  int tab2shared[rows];
-    for(int i = 0; i < orders; i++){tab2shared[i] = table2[i];}
+    extern __shared__  int tab2shared[];
+    int value = table1[begin + tid];
+    for(int i = threadIdx.x; i < size; i += blockDim.x){tab2shared[i] = table2[begin + i];}
     __syncthreads();
-    if(tid < customers){
-    for(int i = 0; i < orders; i++){
-        if(table1[tid] == tab2shared[i]){
-            output[i] = tid;
+    if(tid < size){
+    for(int i = 0; i < size; i++){
+        if(value == tab2shared[i]){
+            output[begin + i] = begin + i;
         }
     }
   }
@@ -69,27 +68,36 @@ __global__ void merge_join(int* table1, int N, int* table2, int M, int* out, int
         }
     }
 }
-__global__ void merge_join_shared(int* table1, int N, int* table2, int M, int* out, int items, int tab1size, int tab2size) {
-    __shared__ int s_tab1[rows];
-    __shared__ int s_tab2[rows];
-    for(int i = 0; i < tab1size; i++){s_tab1[i] = table1[i];}
-    for(int i = 0; i < tab2size; i++){s_tab2[i] = table2[i];}
+__global__ void merge_join_shared(int* table1, int* table2, int* out, int items, int begin, int end) {
+    extern __shared__ int s[];
+    int n = end- begin;
+
+    int* s_tab1 = s; 
+    int* s_tab2 = s + n;
+
+    for(int i = threadIdx.x; i < n; i += blockDim.x){
+        s_tab1[i] = table1[begin + i];
+        s_tab2[i] = table2[begin + i];
+    }
     __syncthreads();
 
+    int t1end = n;
+    int t2end = n;
+
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
-    int total = N + M;
+    int total = t1end + t2end;
     int d0 = tid * items;
     if (d0 >= total) return;
     int d1 = min(d0 + items, total);
 
-    int i = merge_path(table1, N, table2, M, d0);
+    int i = merge_path(s_tab1, t1end, s_tab2, t2end, d0);
     int j = d0 - i;
 
     for (int k = d0; k < d1; k++) {
-        if (i < N && (j >= M || s_tab1[i] <= s_tab2[j])) {
+        if (i < t1end && (j >= t2end || s_tab1[i] <= s_tab2[j])) {
             i++;
         } else {
-            out[j] = (i > 0 && s_tab1[i-1] == s_tab2[j]) ? i - 1 : -1;
+            out[begin + j] = (i > 0 && s_tab1[i-1] == s_tab2[j]) ? (i - 1 + begin) : -1;
             j++;
         }
     }
@@ -217,7 +225,6 @@ std::vector<JoinedRow> mergeJoinSerial(std::vector<Customer> customers, std::vec
 
 
 int main(int argc, char* argv[]){
-
     std::vector<Customer> customers = getCustomerData();
     std::vector<Order> orders = getOrderData();
 
@@ -256,6 +263,7 @@ int main(int argc, char* argv[]){
     cudaMalloc(&tab2, size);
     cudaMalloc(&output, size);
 
+    float totaltime = 0;
     cudaEvent_t start, stop;
     cudaEventCreate(&start);
     cudaEventCreate(&stop);
@@ -265,55 +273,81 @@ int main(int argc, char* argv[]){
     cudaMemcpy(tab1, table1_ids.data(), size, cudaMemcpyHostToDevice);
     cudaMemcpy(tab2, table2_ids.data(), size, cudaMemcpyHostToDevice);
 
+    //For the Non-Shared Memory ones
     int threads = 1024;
     int blocks = (threads + N - 1)/threads;
+    
+    int shared_threads = 1024;
+
+    //For Nested Loop Join
+    int shared_size = 10000;
+    int times = N/10000;
+    int shared_blocks = (shared_threads + shared_size - 1)/shared_threads;
+    int begin = -1 *(shared_size);
+    int end = 0;
+    
+    //For Merge
+    int merge_shared_size = 5000;
+    int merge_times = N/5000;
+    int total_threads = (2 * merge_shared_size + 4 - 1) / 4;              // 2500
+    int merge_blocks  = (total_threads + shared_threads - 1) / shared_threads;
 
     //merge_join<<<blocks, threads>>>(tab1, N, tab2, M, output, 4);
     //cudaDeviceSynchronize();
 
-    merge_join_shared<<<blocks, threads>>>(tab1, N, tab2, M, output, 4, table1_ids.size(), table2_ids.size());
+    for(int i = 0; i < merge_times; i++){
+        int mergebegin = i * merge_shared_size;
+        int mergeend = mergebegin + merge_shared_size;
+        merge_join_shared<<<merge_blocks, shared_threads, (shared_size * sizeof(int))>>>(tab1, tab2, output, 4, mergebegin, mergeend);
+    }
     cudaDeviceSynchronize();
 
     //nested_join<<<blocks, threads>>>(tab1, tab2, output, N, M);
     //cudaDeviceSynchronize();
+    
+    //for(int i = 0; i < times; i++){
+        //begin += shared_size;
+        //end += shared_size;
+        //nested_join_shared<<<shared_blocks, shared_threads, (shared_size * sizeof(int))>>>(tab1, tab2, output, begin, end);
+    //} 
+    //cudaDeviceSynchronize();
+    
+    cudaGetLastError();
 
-    //nested_join_shared<<<blocks, threads>>>(tab1, tab2, output, N, M);
-    //cudaDeviceSynchronize();    
-
+    cudaEventRecord(start);
     cudaMemcpy(outindex.data(), output, size, cudaMemcpyDeviceToHost);
 
     cudaEventRecord(stop);
     cudaEventSynchronize(stop);
+    cudaEventElapsedTime(&totaltime, start, stop);
 
-    float time = 0;
-    cudaEventElapsedTime(&time, start, stop);
+    printf("Execution Time: %.2f\n", totaltime);
 
-    printf("Execution Time(ms): %.2f\n", time);
-
-    for(int i = 0; i < outindex.size(); i++){
-        if(outindex[i] > -1){
-            printf("ID: %d\n", customers[outindex[i]].id);
-            std::cout << "Name: " << customers[outindex[i]].name << "\n";
-            printf("Order ID: %d\n", orders[i].order_id);
-            printf("Amount: %.2f\n", orders[i].amount);
-            printf("\n");
-        }
-    }
+    //for(int i = 0; i < outindex.size(); i++){
+        //if(outindex[i] > -1){
+            //printf("ID: %d\n", customers[outindex[i]].id);
+            //std::cout << "Name: " << customers[outindex[i]].name << "\n";
+            //printf("Order ID: %d\n", orders[i].order_id);
+            //printf("Amount: %.2f\n", orders[i].amount);
+            //printf("\n");
+        //}
+    //}
 
     std::vector<Customer> customers2 = customers;
     std::vector<Order> orders2 = orders;
 
     auto joined = mergeJoinSerial(std::move(customers2), std::move(orders2));
     int correct = 0;
+    int wrong = 0;
 
     for(int i = 0; i < outindex.size(); i++){
         if(outindex[i] > -1){
         if(customers[outindex[i]].id != joined[i].customer_id){
+            wrong += 1;
             correct = 1;
         }
     }
 }
-
     if(correct == 0){printf("It was correct!\n");}
     else{printf("It was incorrect\n");}
 
