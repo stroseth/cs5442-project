@@ -27,13 +27,13 @@ __global__ void nested_join(int* table1, int* table2, int* output, int customers
 __global__ void nested_join_shared(int* table1, int* table2, int* output, int begin, int size){
     int tid = blockDim.x * blockIdx.x + threadIdx.x;
     extern __shared__  int tab2shared[];
-    int value = table1[begin + tid];
     for(int i = threadIdx.x; i < size; i += blockDim.x){tab2shared[i] = table2[begin + i];}
     __syncthreads();
     if(tid < size){
+    int value = table1[begin + tid];
     for(int i = 0; i < size; i++){
         if(value == tab2shared[i]){
-            output[begin + i] = begin + i;
+            output[begin + tid] = begin + i;
         }
     }
   }
@@ -228,6 +228,14 @@ int main(int argc, char* argv[]){
     std::vector<Customer> customers = getCustomerData();
     std::vector<Order> orders = getOrderData();
 
+    float temptime = 0;
+    float totaltime = 0;
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cudaEventRecord(start);
+
     std::sort(customers.begin(), customers.end(), [](const Customer& a, const Customer& b){ 
         return a.id < b.id;
     });
@@ -236,6 +244,14 @@ int main(int argc, char* argv[]){
     {
         return a.customer_id < b.customer_id;
     });
+
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+    cudaEventElapsedTime(&temptime, start, stop);
+
+    printf("Temp Time: %.2f\n", temptime);
+
+    totaltime += temptime;
 
     int N = customers.size();
     int M = orders.size();
@@ -263,11 +279,6 @@ int main(int argc, char* argv[]){
     cudaMalloc(&tab2, size);
     cudaMalloc(&output, size);
 
-    float totaltime = 0;
-    cudaEvent_t start, stop;
-    cudaEventCreate(&start);
-    cudaEventCreate(&stop);
-
     cudaEventRecord(start);
 
     cudaMemcpy(tab1, table1_ids.data(), size, cudaMemcpyHostToDevice);
@@ -292,34 +303,34 @@ int main(int argc, char* argv[]){
     int total_threads = (2 * merge_shared_size + 4 - 1) / 4;              // 2500
     int merge_blocks  = (total_threads + shared_threads - 1) / shared_threads;
 
-    //merge_join<<<blocks, threads>>>(tab1, N, tab2, M, output, 4);
-    //cudaDeviceSynchronize();
-
-    for(int i = 0; i < merge_times; i++){
-        int mergebegin = i * merge_shared_size;
-        int mergeend = mergebegin + merge_shared_size;
-        merge_join_shared<<<merge_blocks, shared_threads, (shared_size * sizeof(int))>>>(tab1, tab2, output, 4, mergebegin, mergeend);
-    }
+    merge_join<<<blocks, threads>>>(tab1, N, tab2, M, output, 4);
     cudaDeviceSynchronize();
+
+    //for(int i = 0; i < merge_times; i++){
+        //int mergebegin = i * merge_shared_size;
+        //int mergeend = mergebegin + merge_shared_size;
+        //merge_join_shared<<<merge_blocks, shared_threads, (shared_size * sizeof(int))>>>(tab1, tab2, output, 4, mergebegin, mergeend);
+    //}
+    //cudaDeviceSynchronize();
 
     //nested_join<<<blocks, threads>>>(tab1, tab2, output, N, M);
     //cudaDeviceSynchronize();
     
     //for(int i = 0; i < times; i++){
         //begin += shared_size;
-        //end += shared_size;
-        //nested_join_shared<<<shared_blocks, shared_threads, (shared_size * sizeof(int))>>>(tab1, tab2, output, begin, end);
+        //end   += shared_size; 
+        //nested_join_shared<<<shared_blocks, shared_threads, shared_size * sizeof(int)>>>(tab1, tab2, output, begin, shared_size);
     //} 
     //cudaDeviceSynchronize();
-    
-    cudaGetLastError();
 
-    cudaEventRecord(start);
     cudaMemcpy(outindex.data(), output, size, cudaMemcpyDeviceToHost);
 
     cudaEventRecord(stop);
     cudaEventSynchronize(stop);
-    cudaEventElapsedTime(&totaltime, start, stop);
+    cudaEventElapsedTime(&temptime, start, stop);
+
+    printf("Temp Time: %.2f\n", temptime);
+    totaltime += temptime;
 
     printf("Execution Time: %.2f\n", totaltime);
 
